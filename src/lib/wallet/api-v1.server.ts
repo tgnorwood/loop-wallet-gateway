@@ -501,6 +501,14 @@ export async function dispatchV1(request: Request, path: string): Promise<Respon
       const { data } = await q;
       return json(((data ?? []) as unknown as TxRow[]).map(txDto));
     }
+    // An app reports that it has dealt with one of its failed transactions, which clears it from Issues.
+    if (a === "transactions" && id && b === "resolve" && m === "POST") {
+      if (!uuid.safeParse(id).success) throw new EngineError(404, "NOT_FOUND", "transaction not found");
+      const v = parse(z.object({ note: str(300).optional() }), body);
+      const { markResolved } = await import("./engine.server");
+      await markResolved(id, app.name, v.note ?? "Resolved by the app", app.id);
+      return json({ resolved: true });
+    }
     if (a === "transactions" && id && b === "cancel" && m === "POST") {
       const t = uuid.safeParse(id).success ? await getTx(id) : null;
       if (!t || t.app_id !== app.id) throw new EngineError(404, "NOT_FOUND", "transaction not found");

@@ -1,10 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { adminIssues, adminSelfTest, adminTxStatus } from "@/lib/wallet/chain-admin.functions";
+import { adminCloseFailed, adminIssues, adminSelfTest, adminTxStatus } from "@/lib/wallet/chain-admin.functions";
 import { Resolve } from "@/components/ResolveTx";
 
 export function useIssues() {
@@ -47,7 +47,22 @@ function Section({ title, hint, count, tone = "bad", children }: { title: string
   );
 }
 
-function TxRow({ t, resolve }: { t: Issues["failed"][number]; resolve?: boolean }) {
+/** Clears failed transactions from the queue. They stay in the activity log as failed. */
+function CloseFailed({ ids, label }: { ids: string[]; label: string }) {
+  const close = useServerFn(adminCloseFailed);
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  async function run() {
+    if (ids.length > 1 && !window.confirm(`Mark ${ids.length} failed transactions as resolved? Do this only if they have been dealt with.`)) return;
+    setBusy(true);
+    try { const r = await close({ data: { ids } }); toast.success(`Resolved ${r.closed}`); void qc.invalidateQueries({ queryKey: ["admin-issues"] }); }
+    catch (e) { toast.error((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <Button size="sm" variant="ghost" disabled={busy} onClick={run}>{busy ? "Saving…" : label}</Button>;
+}
+
+function TxRow({ t, resolve, close }: { t: Issues["failed"][number]; resolve?: boolean; close?: boolean }) {
   return (
     <div className="grid gap-1 py-2 sm:grid-cols-[150px_1fr_auto]">
       <span className="text-muted-foreground">{when(t.createdAt)}<span className="block text-xs">{ago(t.createdAt)} ago</span></span>
@@ -58,6 +73,7 @@ function TxRow({ t, resolve }: { t: Issues["failed"][number]; resolve?: boolean 
       <span className="flex flex-wrap items-center gap-2">
         {t.txHash && <a className="text-xs underline" href={voyager(t.txHash)} target="_blank" rel="noreferrer">Voyager ↗</a>}
         {resolve && <Resolve id={t.id} hasHash={!!t.txHash} />}
+        {close && <CloseFailed ids={[t.id]} label="Mark resolved" />}
       </span>
     </div>
   );
@@ -84,9 +100,10 @@ export function IssuesView({ data }: { data: Issues }) {
         {[...data.stuckQueued, ...data.stuckSubmitted].map((t) => <TxRow key={t.id} t={{ ...t, errorCode: null, errorMessage: t.status === "queued" ? "waiting to start" : "sent, no confirmation yet", who: null }} />)}
       </Section>
 
-      <Section title="Failed transactions" count={data.failed.length} hint="The last 7 days. Insufficient balance, a rejected call or a legacy wallet type are usually the user's side; the same error repeating across many people points at a bug.">
+      <Section title="Failed transactions" count={data.failed.length} hint="The last 7 days, not yet resolved. An item clears by itself when the app reports it has put things right. The same error repeating across many people points at a bug.">
         {codes.length > 0 && <div className="flex flex-wrap gap-2 py-2 text-xs">{codes.map(([c, n]) => <span key={c} className="rounded-full border px-2 py-0.5">{c} × {n}</span>)}</div>}
-        {data.failed.slice(0, 40).map((t) => <TxRow key={t.id} t={t} />)}
+        {data.failed.length > 1 && <div className="py-2"><CloseFailed ids={data.failed.map((t) => t.id)} label={`Mark all ${data.failed.length} resolved`} /></div>}
+        {data.failed.slice(0, 40).map((t) => <TxRow key={t.id} t={t} close />)}
         {data.failed.length > 40 && <p className="py-2 text-xs text-muted-foreground">Showing the latest 40 of {data.failed.length}. The Activity log has the full list (filter: failed).</p>}
       </Section>
 

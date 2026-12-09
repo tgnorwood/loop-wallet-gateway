@@ -63,7 +63,8 @@ POST /collections/:id/nfts        { toWalletId | toAddress, tokenUri, attributes
 GET|PATCH /collections/:id/nfts/:tokenId   { tokenUri?, attributes?, media? }
 POST /collections/:id/nfts/:tokenId/freeze { confirm: true }
 POST /nft-transfers           { collectionId, tokenId, fromWalletId, toWalletId | toAddress }
-GET  /transactions/:id · /transactions?status=&type=&walletId= · POST /transactions/:id/cancel`;
+GET  /transactions/:id · /transactions?status=&type=&walletId= · POST /transactions/:id/cancel
+POST /transactions/:id/resolve  {note?}   · clears a failed transaction from Issues once you have put it right`;
 
 function Docs() {
   const [hub, setHub] = useState("https://YOUR-HUB");

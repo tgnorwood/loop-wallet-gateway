@@ -468,6 +468,20 @@ export async function resolveTransaction(id: string, action: "attach_hash" | "ma
   return txDto(data as unknown as TxRow);
 }
 
+/**
+ * Closes a failed transaction in the issues queue once it has been dealt with. The transaction stays
+ * failed (that is what happened); this only records that nothing is left to do. Safe to repeat.
+ */
+export async function markResolved(id: string, by: string, note: string, appId?: string) {
+  const t = await getTx(id);
+  if (!t || (appId && t.app_id !== appId)) throw new EngineError(404, "NOT_FOUND", "transaction not found");
+  if (t.status !== "failed") throw new EngineError(409, "NOT_RESOLVABLE", `transaction is ${t.status}`);
+  const result = (t.result ?? {}) as Record<string, unknown>;
+  if (result["resolvedAt"]) return;
+  await db.from("transactions").update({ result: { ...result, resolvedAt: new Date().toISOString(), resolvedBy: by, resolution: note.slice(0, 300) } } as never).eq("id", id).eq("status", "failed");
+  await audit({ app_id: t.app_id, wallet_id: t.wallet_id, action: "tx_resolved:closed", details: { transaction_id: id, by, note: note.slice(0, 300) } });
+}
+
 /** Emails ALERT_EMAIL (comma separated) at most once per 30 minutes per kind. Never throws. */
 export async function alertAdmins(kind: string, subject: string, text: string) {
   try {

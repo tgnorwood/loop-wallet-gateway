@@ -251,6 +251,19 @@ export const adminResolveTransaction = createServerFn({ method: "POST" })
     } catch (e) { return { ok: false as const, error: (e as Error).message }; }
   });
 
+export const adminCloseFailed = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { ids: string[] }) => z.object({ ids: z.array(z.string().uuid()).min(1).max(100) }).parse(d))
+  .handler(async ({ data, context }) => {
+    await assertAdmin(context.supabase, context.userId);
+    const { markResolved } = await import("./engine.server");
+    let closed = 0;
+    for (const id of data.ids) {
+      try { await markResolved(id, context.userId, "Marked resolved by an admin"); closed++; } catch { /* no longer failed */ }
+    }
+    return { ok: true as const, closed };
+  });
+
 export const adminKeyStatus = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -317,7 +330,7 @@ export const adminIssues = createServerFn({ method: "POST" })
     const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
     const [unknownQ, failedQ, queuedQ, submittedQ, hooksQ, hooksFailedQ, otpQ, legacyQ, errQ, tokQ, appsQ] = await Promise.all([
       sb.from("transactions").select("id,app_id,type,status,tx_hash,error_code,error_message,created_at,wallet_id,signer_key,request,result").or("status.eq.unknown,and(error_code.eq.SUBMISSION_UNKNOWN,status.in.(processing,submitted,finalizing))").limit(50),
-      sb.from("transactions").select("id,app_id,type,status,tx_hash,error_code,error_message,created_at,wallet_id,signer_key,request,result").eq("status", "failed").gte("created_at", ago(7 * 864e5)).order("created_at", { ascending: false }).limit(100),
+      sb.from("transactions").select("id,app_id,type,status,tx_hash,error_code,error_message,created_at,wallet_id,signer_key,request,result").eq("status", "failed").is("result->>resolvedAt", null).gte("created_at", ago(7 * 864e5)).order("created_at", { ascending: false }).limit(100),
       sb.from("transactions").select("id,app_id,type,status,created_at,signer_key,wallet_id,request,result").eq("status", "queued").lt("created_at", ago(10 * 60_000)).order("created_at").limit(50),
       sb.from("transactions").select("id,app_id,type,status,tx_hash,created_at,submitted_at,signer_key,wallet_id,request,result").eq("status", "submitted").is("error_code", null).lt("submitted_at", ago(5 * 60_000)).order("submitted_at").limit(50),
       sb.from("webhook_deliveries").select("id,app_id,event,attempts,status,last_error,created_at,transaction_id").eq("status", "pending").gte("attempts", 3).order("created_at").limit(50),
