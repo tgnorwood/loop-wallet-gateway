@@ -39,7 +39,28 @@ Writes are queued and processed by the gateway, not instantly:
 - Retry `5xx` and network errors with exponential backoff (1 s, 2 s, 4 s, … max 60 s) and the same Idempotency-Key. Never retry a `4xx` other than `429` without changing the request.
 - Reading balances is cached for a few seconds and rate limited; do not poll it every second.
 
-## 4. Retired endpoints (answer `410 endpoint_retired`)
+## 4. Reading what a wallet holds
+
+You can read only wallets your app created or is linked to (anything else is `404 NOT_FOUND`). For those, the lists cover what the wallet holds from **every** app, not just yours.
+
+`GET /wallets/:id/balances`
+
+```json
+{ "walletId": "…", "address": "0x…",
+  "tokens": [{ "tokenId": "…", "symbol": "YARRA", "name": "Yarra Valley Pass", "app": "Loop Do",
+               "address": "0x…", "balance": "12.5", "balanceRaw": "12500000000000000000" }] }
+```
+
+`GET /wallets/:id/nfts` (at most 100 NFTs)
+
+```json
+[{ "collectionId": "…", "collectionName": "Gig Posters", "app": "Loop Fans", "tokenId": "1",
+   "tokenUri": "ipfs://…", "attributes": [], "media": [], "frozen": false }]
+```
+
+`app` is the name of the app that issued the token or collection. `app` and `collectionName` are `null` if the gateway cannot look them up. Every token on the network is checked, and only non-zero balances are returned. A token whose balance cannot be read from Starknet at that moment is left out, so treat a missing token as "not seen this time", not as proof of a zero balance.
+
+## 5. Retired endpoints (answer `410 endpoint_retired`)
 
 | Old | Use instead |
 |---|---|
@@ -50,6 +71,6 @@ Writes are queued and processed by the gateway, not instantly:
 
 The popup sign-in ("Log in with Loop Wallet", `oauth/token`, `wallet/sign`, `wallet/execute`, `wallet/:address/assets`) is unchanged.
 
-## 5. Errors
+## 6. Errors
 
 Shape: `{ "error": { "code", "message", "details" } }`. Common codes: `UNAUTHORIZED`, `VALIDATION`, `NOT_FOUND`, `RATE_LIMITED`, `QUEUE_FULL`, `WALLET_DAILY_LIMIT`, `CAP_EXCEEDED`, `IDEMPOTENCY_CONFLICT`, `INSUFFICIENT_BALANCE`, `LEGACY_ACCOUNT` (an old wallet type that cannot be gas-free yet), `METADATA_FROZEN`, `NOT_OWNER`.

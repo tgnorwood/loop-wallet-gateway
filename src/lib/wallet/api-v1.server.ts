@@ -8,6 +8,7 @@ import { sealKey } from "./crypto";
 import { keepAlive } from "./background.server";
 import { emailVerifiedEffective, isOperatorKey, laneKey, laneOf, normalizeEmail, pickLane, queueFull, retryAfterForQueue } from "./rules";
 import { generateWallet } from "./starknet";
+import { allRows } from "./paging";
 import { canRemoveMinter, capExceeded, fromBaseUnits, kindAllowed, sameAddress, signerKeyOperator, signerKeyWallet, swapPairAllowed, toBaseUnits } from "./chain-rules";
 
 const db = supabaseAdmin;
@@ -244,19 +245,31 @@ async function createWallet(ctx: Ctx) {
   return json(walletDto(data), 201);
 }
 
+/** Names of the apps that issued some tokens or collections. Only the name leaves `registered_apps`. */
+async function appNames(ids: string[]) {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return new Map<string, string>();
+  const { data } = await db.from("registered_apps").select("id,name").in("id", unique);
+  return new Map((data ?? []).map((a) => [a.id, a.name]));
+}
+
 async function balances(ctx: Ctx, id: string) {
   const w = await walletOf(ctx, id);
   const core = await import("./core/core");
-  const { data: toks } = await db.from("tokens").select("id,symbol,address,decimals").eq("network", w.network).not("address", "is", null).limit(100);
-  const r = core.readers(w.network);
   const cacheKey = `bal:${w.network}:${w.address}`;
   const hit = balanceCache.get(cacheKey);
   if (hit && Date.now() - hit.at < 5_000) return json(hit.value);
-  const out = await mapLimit(toks ?? [], 8, async (t) => {
-    try { const raw = await r.tokenBalance(t.address!, w.address); return { tokenId: t.id, symbol: t.symbol, address: t.address, balance: fromBaseUnits(raw, t.decimals), balanceRaw: raw }; }
+  // Every token on the network, in a stable order: a fixed limit would silently leave holdings out.
+  const toks = await allRows((from, to) => db.from("tokens").select("id,app_id,name,symbol,address,decimals").eq("network", w.network).not("address", "is", null).order("created_at").order("id").range(from, to));
+  const r = core.readers(w.network);
+  const out = await mapLimit(toks, 8, async (t) => {
+    try { const raw = await r.tokenBalance(t.address!, w.address); return raw === "0" ? null : { token: t, raw }; }
     catch { return null; }
   });
-  const value = { walletId: w.id, address: w.address, tokens: out.filter((x) => x && x.balanceRaw !== "0") };
+  const held = out.filter((x) => x !== null);
+  const apps = await appNames(held.map((h) => h.token.app_id));
+  const tokens = held.map(({ token: t, raw }) => ({ tokenId: t.id, symbol: t.symbol, address: t.address, balance: fromBaseUnits(raw, t.decimals), balanceRaw: raw, name: t.name, app: apps.get(t.app_id) ?? null }));
+  const value = { walletId: w.id, address: w.address, tokens };
   balanceCache.set(cacheKey, { at: Date.now(), value });
   if (balanceCache.size > 500) balanceCache.delete(balanceCache.keys().next().value!);
   return json(value);
@@ -265,12 +278,15 @@ async function balances(ctx: Ctx, id: string) {
 async function walletNfts(ctx: Ctx, id: string) {
   const w = await walletOf(ctx, id);
   const core = await import("./core/core");
-  const { data } = await db.from("nfts").select("collection_id,token_id,token_uri,attributes,media,frozen,collections(address)").eq("owner_wallet_id", w.id).limit(100);
+  const { data } = await db.from("nfts").select("collection_id,token_id,token_uri,attributes,media,frozen,collections(address,name,app_id)").eq("owner_wallet_id", w.id).limit(100);
   const r = core.readers(w.network);
+  type Collection = { address: string; name: string; app_id: string } | null;
+  const apps = await appNames((data ?? []).flatMap((n) => (n.collections as unknown as Collection)?.app_id ?? []));
   const verified = await mapLimit(data ?? [], 8, async (n) => {
-    const col = (n.collections as unknown as { address: string } | null)?.address;
+    const collection = n.collections as unknown as Collection;
+    const col = collection?.address;
     try { if (col && !sameAddress(await r.nftOwner(col, BigInt(n.token_id)), w.address)) return null; } catch { /* keep DB answer if RPC fails */ }
-    return { collectionId: n.collection_id, tokenId: n.token_id, tokenUri: n.token_uri, attributes: n.attributes, media: n.media, frozen: n.frozen };
+    return { collectionId: n.collection_id, tokenId: n.token_id, tokenUri: n.token_uri, attributes: n.attributes, media: n.media, frozen: n.frozen, collectionName: collection?.name ?? null, app: (collection && apps.get(collection.app_id)) ?? null };
   });
   return json(verified.filter(Boolean));
 }
