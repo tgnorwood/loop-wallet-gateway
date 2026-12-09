@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { allRows } from "./paging";
 
 /** Aggregate, non-personal numbers for the public dashboard. No emails, no user ids, no private data. */
 export type PublicStats = {
@@ -75,7 +76,9 @@ async function compute(): Promise<PublicStats> {
   // Preferred: one database function does the grouping (see docs/lovable-db-changes.md). Falls back to plain queries.
   type Agg = { totals: Record<string, number>; wallets_by_day: { day: string; n: number }[]; tx_by_day: { day: string; type: string; n: number }[]; transfers_by_bucket: { b: number; bucket?: number; n: number }[] };
   let agg: Agg | null = null;
-  const r = await (db.rpc as unknown as (n: string) => Promise<{ data: Agg | null; error: unknown }>)("public_dashboard_stats");
+  // Give up on it quickly if it is slow: the database cuts it off at 8 seconds anyway, and the queries below do the job.
+  const call = (db.rpc as unknown as (n: string) => { abortSignal: (s: AbortSignal) => PromiseLike<{ data: Agg | null; error: unknown }> }).bind(db);
+  const r = await call("public_dashboard_stats").abortSignal(AbortSignal.timeout(3_000));
   if (!r.error && r.data) agg = r.data;
 
   let totals: PublicStats["totals"];
@@ -92,7 +95,7 @@ async function compute(): Promise<PublicStats> {
   } else {
     const head = (q: PromiseLike<{ count: number | null }>) => q.then((x) => x.count ?? 0);
     const since = new Date(Date.now() - 60 * 864e5).toISOString();
-    const [wallets, deployed, tokens, collections, nfts, transfers, confirmed, executed, apps, tokRows, wRows, tRows] = await Promise.all([
+    const [wallets, deployed, tokens, collections, nfts, transfers, confirmed, executed, apps, tokRows, wRows, tRows, eRows] = await Promise.all([
       head(db.from("wallets").select("id", { count: "exact", head: true }).is("retired_at", null)),
       head(db.from("wallets").select("id", { count: "exact", head: true }).eq("deployed", true).is("retired_at", null)),
       head(db.from("tokens").select("id", { count: "exact", head: true }).eq("is_test", false)),
@@ -100,19 +103,23 @@ async function compute(): Promise<PublicStats> {
       head(db.from("nfts").select("id", { count: "exact", head: true })),
       head(db.from("chain_events").select("id", { count: "exact", head: true })),
       head(db.from("transactions").select("id", { count: "exact", head: true }).eq("status", "confirmed")),
-      head(db.from("audit_logs").select("id", { count: "exact", head: true }).eq("action", "executed_transaction")),
+      head(db.from("audit_logs").select("id", { count: "exact", head: true }).eq("action", "executed_transaction").abortSignal(AbortSignal.timeout(2_000))),
       head(db.from("registered_apps").select("id", { count: "exact", head: true }).is("revoked_at", null).eq("sandbox", false)),
       db.from("tokens").select("holder_count").eq("is_test", false).limit(1000),
-      db.from("wallets").select("created_at").order("created_at").limit(20000),
-      db.from("transactions").select("created_at,type").eq("status", "confirmed").gte("created_at", since).limit(20000),
+      allRows((f, t) => db.from("wallets").select("created_at").order("created_at").order("id").range(f, t)),
+      allRows((f, t) => db.from("transactions").select("created_at,type").eq("status", "confirmed").gte("created_at", since).order("created_at").order("id").range(f, t)),
+      allRows((f, t) => db.from("chain_events").select("block_number").order("block_number").order("id").range(f, t)),
     ]);
     totals = { wallets, accountsDeployed: deployed, tokens, collections, nfts, transfers, holders: (tokRows.data ?? []).reduce((s, x) => s + num(x.holder_count), 0), sponsoredTx: confirmed + executed, apps };
     const wd = new Map<string, number>();
-    for (const w of wRows.data ?? []) { const d = w.created_at.slice(0, 10); wd.set(d, (wd.get(d) ?? 0) + 1); }
-    walletsByDay = [...wd].map(([day, n]) => ({ day, n }));
+    for (const w of wRows) { const d = w.created_at.slice(0, 10); wd.set(d, (wd.get(d) ?? 0) + 1); }
+    walletsByDay = [...wd].map(([day, n]) => ({ day, n })).sort((a, b) => a.day.localeCompare(b.day));
     const td = new Map<string, number>();
-    for (const x of tRows.data ?? []) { const k = `${x.created_at.slice(0, 10)}|${x.type}`; td.set(k, (td.get(k) ?? 0) + 1); }
+    for (const x of tRows) { const k = `${x.created_at.slice(0, 10)}|${x.type}`; td.set(k, (td.get(k) ?? 0) + 1); }
     txByDay = [...td].map(([k, n]) => ({ day: k.split("|")[0]!, type: k.split("|")[1]!, n })).sort((a, b) => a.day.localeCompare(b.day));
+    const bk = new Map<number, number>();
+    for (const e of eRows) { const b = Math.floor(num(e.block_number) / BLOCK_BUCKET); bk.set(b, (bk.get(b) ?? 0) + 1); }
+    transfersByBlock = [...bk].sort((a, b) => a[0] - b[0]).map(([b, n]) => ({ block: b * BLOCK_BUCKET, n }));
   }
 
   const [top, recent] = await Promise.all([

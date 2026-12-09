@@ -123,7 +123,7 @@ export function StatsView({ data }: { data: AdminStatsData }) {
                 <dl className="mt-4 grid grid-cols-3 gap-x-4 gap-y-3 text-sm">
                   <div><dt className="text-xs text-muted-foreground">Wallets</dt><dd className="text-lg font-semibold">{nf.format(s.wallets)}</dd><dd className="text-xs text-muted-foreground">+{s.wallets24h} today · +{s.wallets7d} this week</dd></div>
                   <div><dt className="text-xs text-muted-foreground">Linked from other apps</dt><dd className="text-lg font-semibold">{nf.format(s.linkedWallets)}</dd></div>
-                  <div><dt className="text-xs text-muted-foreground">API calls (24h)</dt><dd className="text-lg font-semibold">{nf.format(s.apiCalls24h)}</dd><dd className="text-xs text-muted-foreground">limit {a.rate_limit_per_min}/min</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Write requests (24h)</dt><dd className="text-lg font-semibold">{nf.format(s.apiCalls24h)}</dd><dd className="text-xs text-muted-foreground">limit {a.rate_limit_per_min}/min</dd></div>
                   <div><dt className="text-xs text-muted-foreground">Tokens</dt><dd className="text-lg font-semibold">{nf.format(s.tokens)}</dd></div>
                   <div><dt className="text-xs text-muted-foreground">Collections</dt><dd className="text-lg font-semibold">{nf.format(s.collections)}</dd></div>
                   <div><dt className="text-xs text-muted-foreground">Transactions (7 days)</dt><dd className="text-lg font-semibold">{nf.format(s.tx7d)}</dd><dd className="text-xs text-muted-foreground">{nf.format(s.tx24h)} in 24 h</dd></div>

@@ -95,6 +95,16 @@ export function readableError(err: unknown) {
   return err instanceof Error ? err : new Error(msg);
 }
 
+/** True only when the node positively says it has no such transaction (not merely when it could not answer). */
+export async function transactionMissing(network: string, txHash: string) {
+  try {
+    await provider(network).getTransactionStatus(txHash);
+    return false;
+  } catch (e) {
+    return /hash not found|TXN_HASH_NOT_FOUND|\b29\b/i.test(String((e as Error)?.message ?? e));
+  }
+}
+
 /** Non-blocking receipt check. null = still pending. */
 export async function receiptStatus(network: string, txHash: string) {
   try {
@@ -173,7 +183,7 @@ export async function relay(network: string, action: string, body: Record<string
     method: "POST",
     headers: { "Content-Type": "application/json", "x-relay-api-key": key },
     body: JSON.stringify(full),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(45_000), // a busy chain node can make a send slow; hanging up early loses it
   });
   const txt = await res.text();
   console.info("relay_response", { requestId, action, httpStatus: res.status, elapsedMs: Date.now() - started, body: safe(txt) });
@@ -196,7 +206,8 @@ export async function relay(network: string, action: string, body: Record<string
     const e = err instanceof Error ? err : new Error(String(err));
     console.error("relay_error", { requestId, action, elapsedMs: Date.now() - started, name: e.name, message: safe(e.message), code: (e as { code?: string }).code ?? null });
     const originalName = err && typeof err === "object" && "name" in err ? String(err.name) : e.name;
-    if (originalName === "TimeoutError" || originalName === "AbortError" || e instanceof TypeError) throw Object.assign(e, { code: "SUBMISSION_UNKNOWN" });
+    // A timeout is a DOMException whose `code` is read-only, so build a new error instead of writing to it.
+    if (originalName === "TimeoutError" || originalName === "AbortError" || e instanceof TypeError) throw Object.assign(new Error(e.message), { code: "SUBMISSION_UNKNOWN" });
     throw e;
   }
 }

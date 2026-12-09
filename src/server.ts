@@ -1,4 +1,5 @@
 import "./lib/error-capture";
+import { background } from "./lib/wallet/background.server";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
@@ -66,7 +67,11 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const handler = await getServerEntry();
-      const response = await handler.fetch(request, env, ctx);
+      // Let code deeper down keep a submission running after the caller disconnects (see background.server.ts).
+      const host = request as Request & { waitUntil?: (p: Promise<unknown>) => void };
+      const platform = ctx as { waitUntil?: (p: Promise<unknown>) => void } | undefined;
+      const waitUntil = host.waitUntil ?? platform?.waitUntil?.bind(platform);
+      const response = await background.run(waitUntil, () => Promise.resolve(handler.fetch(request, env, ctx)));
       return withSecurityHeaders(await normalizeCatastrophicSsrResponse(response));
     } catch (error) {
       console.error(error);

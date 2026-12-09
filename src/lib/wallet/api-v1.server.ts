@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { appFromKey, audit, rateLimit, ApiError } from "./service.server";
 import { EngineError, enqueue, getTx, tick, txDto, waitForTx, type TxRow } from "./engine.server";
 import { sealKey } from "./crypto";
+import { keepAlive } from "./background.server";
 import { emailVerifiedEffective, isOperatorKey, laneKey, laneOf, normalizeEmail, pickLane, queueFull, retryAfterForQueue } from "./rules";
 import { generateWallet } from "./starknet";
 import { canRemoveMinter, capExceeded, fromBaseUnits, kindAllowed, sameAddress, signerKeyOperator, signerKeyWallet, swapPairAllowed, toBaseUnits } from "./chain-rules";
@@ -140,7 +141,8 @@ async function queue(ctx: Ctx, type: string, signerKey: string, walletId: string
   }
   const { tx, replay } = queued;
   let final: TxRow | null = tx;
-  if (!replay) await tick({ maxClaims: operatorLanes() + 4, budgetMs: 10_000 }).catch((e) => console.error("tick", e));
+  // The submission carries on even if the calling app gives up waiting for this reply.
+  if (!replay) await keepAlive(tick({ maxClaims: operatorLanes() + 4, budgetMs: 10_000 })).catch((e) => console.error("tick", e));
   if (ctx.url.searchParams.get("wait") === "true") final = await waitForTx(tx.id);
   else final = await getTx(tx.id);
   return json(txDto(final ?? tx), replay ? 200 : 202);
@@ -328,7 +330,8 @@ export async function dispatchV1(request: Request, path: string): Promise<Respon
     const ip = request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
     const ctx: Ctx = { app, req: request, url, body, network, idem: request.headers.get("idempotency-key"), ip };
     if (["POST", "PATCH", "DELETE"].includes(m) && !ctx.idem && path !== "wallets" && path !== "wallets/verify") return err(400, "VALIDATION", "Idempotency-Key header is required");
-    await audit({ app_id: app.id, action: "api_call", method: `${m} /v1/${path}`.slice(0, 120), ip });
+    // Only changes are logged. Logging every read grew the audit log by ~60,000 rows a day and slowed the whole database.
+    if (m !== "GET") await audit({ app_id: app.id, action: "api_call", method: `${m} /v1/${path}`.slice(0, 120), ip });
 
     const seg = path.split("/").filter(Boolean);
     const [a, id, b, sub, c] = seg;

@@ -489,7 +489,8 @@ export async function executeForWallet(walletId: string, appId: string | null, c
   const pk = await openKey(w!.encrypted_private_key);
   const { executeSponsored } = await import("./paymaster.server");
   try {
-    const r = await executeSponsored({ address: w!.address, publicKey: w!.public_key, privateKey: pk, deployed: w!.deployed, calls });
+    const { keepAlive } = await import("./background.server");
+    const r = await keepAlive(executeSponsored({ address: w!.address, publicKey: w!.public_key, privateKey: pk, deployed: w!.deployed, calls }));
     if (!w!.deployed) await db.from("wallets").update({ deployed: true }).eq("id", walletId);
     await audit({ wallet_id: walletId, app_id: appId, action: "executed_transaction", ip, details: { tx_hash: r.transaction_hash, deployed_now: r.deployed_now, calls: calls.length } });
     return { address: w!.address, ...r };

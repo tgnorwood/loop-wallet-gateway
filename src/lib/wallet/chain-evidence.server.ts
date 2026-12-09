@@ -51,7 +51,8 @@ export function amountMatches(e: Pick<Ev, "data">, spec: EvidenceSpec) {
  * Looks for the first matching event at or after `sinceUnix` that no other hub transaction already owns.
  * Searches only the blocks since then (plus a margin), so it is cheap.
  */
-export async function findOnChain(spec: EvidenceSpec, sinceUnix: number, claimed: Set<string>) {
+export async function findOnChain(spec: EvidenceSpec, sinceUnix: number, claimed: Set<string> | ((txHash: string) => Promise<boolean>)) {
+  const isClaimed = typeof claimed === "function" ? claimed : async (h: string) => claimed.has(norm(h));
   const latest = await rpcCall<number>("starknet_blockNumber", []);
   const ageSec = Math.max(60, Math.floor(Date.now() / 1000) - sinceUnix);
   const from = Math.max(0, latest - Math.min(60_000, Math.ceil(ageSec / 1.2) + 1_500));
@@ -62,9 +63,9 @@ export async function findOnChain(spec: EvidenceSpec, sinceUnix: number, claimed
     });
     for (const e of res.events) {
       if (!amountMatches(e, spec)) continue;
-      if (claimed.has(norm(e.transaction_hash))) continue;
       const t = e.block_number != null ? await blockTime(e.block_number) : null;
       if (t !== null && t < sinceUnix - 120) continue; // older than the request: some other transaction
+      if (await isClaimed(e.transaction_hash)) continue;
       return { found: true as const, txHash: e.transaction_hash, block: e.block_number ?? null };
     }
     token = res.continuation_token;

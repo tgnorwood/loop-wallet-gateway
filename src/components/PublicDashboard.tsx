@@ -225,7 +225,7 @@ function Loaded({ s }: { s: PublicStats }) {
           )}
         </Card>
 
-        <Card className="lg:col-span-5" title="Actions through the wallet API" subtitle="Confirmed transactions per day since the API launched">
+        <Card className="lg:col-span-5" title="Actions through the wallet API" subtitle="Confirmed transactions per day, last 60 days">
           {txRows.length === 0 ? <Empty>No confirmed transactions in this period yet.</Empty> : (
             <div className="h-56">
               <ResponsiveContainer width="100%" height="100%">

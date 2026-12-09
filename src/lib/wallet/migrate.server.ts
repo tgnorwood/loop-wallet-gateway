@@ -6,6 +6,7 @@ import { sealKey } from "./crypto";
 import { ACCOUNT_CLASS_HASH, generateWallet } from "./starknet";
 import { audit } from "./service.server";
 import { normalizeEmail } from "./rules";
+import { allRows } from "./paging";
 
 const db = supabaseAdmin;
 
@@ -106,12 +107,12 @@ export async function estimateWalletDates(p: { dryRun: boolean; actor: string })
   const found = (r.data ?? []).map((x) => ({ id: x.wallet_id, block: Number(x.first_block) }));
 
   // The import day = the day most moved-in wallets share. Only wallets dated near it still need fixing.
-  const { data: all } = await db.from("wallets").select("id,created_at").like("imported_from", "loop-do%").limit(20000);
+  const all = await allRows((f, t) => db.from("wallets").select("id,created_at").like("imported_from", "loop-do%").order("id").range(f, t));
   const perDay = new Map<string, number>();
-  for (const w of all ?? []) perDay.set(w.created_at.slice(0, 10), (perDay.get(w.created_at.slice(0, 10)) ?? 0) + 1);
+  for (const w of all) perDay.set(w.created_at.slice(0, 10), (perDay.get(w.created_at.slice(0, 10)) ?? 0) + 1);
   const importDay = [...perDay].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const createdAt = new Map((all ?? []).map((w) => [w.id, w.created_at]));
-  const importedTotal = all?.length ?? 0;
+  const createdAt = new Map(all.map((w) => [w.id, w.created_at]));
+  const importedTotal = all.length;
   if (!importDay) return { ok: true as const, importedTotal, withActivity: 0, noActivity: 0, alreadyDated: 0, updated: 0, earliest: null, latest: null, byDay: [] as { day: string; n: number }[], complete: true, dryRun: p.dryRun };
   const near = (iso: string) => Math.abs(Date.parse(iso) - Date.parse(importDay + "T12:00:00Z")) <= 36 * 3600_000;
 

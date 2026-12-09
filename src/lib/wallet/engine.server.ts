@@ -313,9 +313,15 @@ export async function checkOnChain(t: TxRow): Promise<ChainCheck> {
   if (!spec) return { result: "unsupported", message: `The hub cannot match "${t.type}" on the chain by itself (it has no unique recipient or amount to look for). Check Voyager and use the buttons.` };
 
   const sinceUnix = Date.parse(t.created_at) / 1000;
-  const { data: owned } = await db.from("transactions").select("tx_hash").not("tx_hash", "is", null).gte("created_at", new Date((sinceUnix - 86_400) * 1000).toISOString()).limit(5000);
-  const claimed = new Set<string>();
-  for (const o of owned ?? []) { try { claimed.add("0x" + BigInt(o.tx_hash!).toString(16)); } catch { /* ignore */ } }
+  // Ask about each candidate directly: loading "all hashes" is silently capped at 1,000 rows, which could let a
+  // lost request take another request's transaction.
+  const claimed = async (h: string) => {
+    const hex = "0x" + BigInt(h).toString(16);
+    const forms = [...new Set([h, hex, "0x" + hex.slice(2).padStart(64, "0"), "0x" + hex.slice(2).padStart(63, "0")])];
+    const { data, error } = await db.from("transactions").select("id").in("tx_hash", forms).neq("id", t.id).limit(1);
+    if (error) throw new Error(error.message);
+    return !!data?.length;
+  };
 
   let hit;
   try { hit = await findOnChain(spec, sinceUnix, claimed); }
@@ -355,7 +361,16 @@ async function reconcileUnknown(t: TxRow) {
   const core = await import("./core/core");
   const ageMin = (Date.now() - Date.parse(t.created_at)) / 60_000;
   const needsHuman = async (why: string) => { if (ageMin > 10) await alertAdmins("unknown", `Transaction ${t.type} needs a decision`, `Transaction ${t.id} (${t.type}) has an unknown outcome and the hub could not settle it itself: ${why}. Open Admin > Issues.`); };
-  if (t.tx_hash) { await checkSubmitted(t); return; }
+  if (t.tx_hash) {
+    await checkSubmitted(t);
+    // A hash that no node has ever heard of an hour later was dropped before it reached the chain. Forget the
+    // hash and let the on-chain check decide, otherwise it would stay "unknown" for ever.
+    if (ageMin > 60 && (await core.transactionMissing(t.network, t.tx_hash))) {
+      const { data } = await db.from("transactions").update({ tx_hash: null, error_message: `The network never received ${t.tx_hash}; checking the chain.` }).eq("id", t.id).eq("status", "unknown").select("*").maybeSingle();
+      if (data) await checkOnChain(data as unknown as TxRow);
+    }
+    return;
+  }
   if (!t.signer_key.startsWith("operator:")) { await autoCheckChain(t, needsHuman); return; } // wallet-signed: no relay log, so look on the chain
   let lookup;
   try { lookup = await core.relayLookup(t.network, t.id); } catch { return; } // relay unreachable: try again next pass
