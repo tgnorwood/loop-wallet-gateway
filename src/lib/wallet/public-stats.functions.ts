@@ -5,31 +5,33 @@ import { allRows } from "./paging";
 export type PublicStats = {
   asOf: string;
   network: string;
-  latestBlock: number | null;
   totals: { wallets: number; accountsDeployed: number; tokens: number; collections: number; nfts: number; transfers: number; holders: number; sponsoredTx: number; apps: number };
   walletsByDay: { day: string; n: number }[];
   txByDay: { day: string; type: string; n: number }[];
-  transfersByBlock: { block: number; n: number }[];
-  blockBucket: number;
-  /** Token transfers grouped by the real date of the blocks they happened in. */
+  topTokens: { name: string; symbol: string; address: string | null; holders: number; transfers: number }[];
+  recent: { txHash: string; block: number; from: string; to: string; amount: string; symbol: string }[];
+};
+
+/** What has to be read from Starknet itself. Slower, so the page asks for it separately and never waits on it. */
+export type PublicTimeline = {
+  latestBlock: number | null;
+  /** Token transfers grouped by the date of the blocks they happened in. */
   transfersByDay: { day: string; n: number }[];
   /** When each token was deployed on Starknet (first on-chain event, or creation time for API-made tokens). */
   tokensByDay: { day: string; n: number; names: string[] }[];
-  /** Roughly how long one chart point spans, from real block times. */
-  hoursPerBucket: number | null;
-  topTokens: { name: string; symbol: string; address: string | null; holders: number; transfers: number }[];
-  recent: { txHash: string; block: number; from: string; to: string; amount: string; symbol: string }[];
-  exact: boolean;
 };
 
 const BLOCK_BUCKET = 10_000;
-let cache: { at: number; value: PublicStats } | null = null;
-let timeline: { at: number; complete: boolean; value: Pick<PublicStats, "transfersByDay" | "tokensByDay" | "hoursPerBucket"> } | null = null;
+type Core = { stats: PublicStats; transfersByBlock: { block: number; n: number }[] };
+type Series = Pick<PublicTimeline, "transfersByDay" | "tokensByDay">;
+let cache: { at: number; value: Core } | null = null;
+let timeline: { at: number; complete: boolean; value: Series } | null = null;
+let head: { at: number; value: import("./chain-time.server").Head } | null = null;
 
-/** Date-based series built from real block timestamps. Slow-changing, so it is cached for minutes. */
-async function buildTimeline(db: Awaited<typeof import("@/integrations/supabase/client.server")>["supabaseAdmin"], buckets: { block: number; n: number }[]) {
+/** Date-based series built from block timestamps. Slow-changing, so it is cached for minutes. */
+async function buildTimeline(db: Awaited<typeof import("@/integrations/supabase/client.server")>["supabaseAdmin"], buckets: { block: number; n: number }[], chainHead: import("./chain-time.server").Head | null): Promise<Series> {
   if (timeline && Date.now() - timeline.at < (timeline.complete ? 5 * 60_000 : 20_000)) return timeline.value;
-  const { blockTimes, dayOf } = await import("./chain-time.server");
+  const { estimateTimes, dayOf } = await import("./chain-time.server");
 
   // First on-chain event per token = when it was deployed (the initial mint). API-made tokens use their creation time.
   const { data: toks } = await db.from("tokens").select("id,name,symbol,created_at,imported_from").eq("is_test", false).limit(400);
@@ -44,8 +46,8 @@ async function buildTimeline(db: Awaited<typeof import("@/integrations/supabase/
     }
   }));
 
-  const times = await blockTimes([...buckets.map((b) => b.block), ...firstBlock.values()]);
-  const complete = buckets.every((b) => times.has(b.block)) && [...firstBlock.values()].every((b) => times.has(b));
+  // One lookup per 100,000 blocks, nearly all of them already known: the day each transfer falls on is unchanged.
+  const { times, complete } = await estimateTimes([...buckets.map((b) => b.block), ...firstBlock.values()], 100_000, 6_000, { head: chainHead ?? undefined, chart: true });
 
   const perDay = new Map<string, number>();
   for (const b of buckets) { const ts = times.get(b.block); if (ts !== undefined) perDay.set(dayOf(ts), (perDay.get(dayOf(ts)) ?? 0) + b.n); }
@@ -61,15 +63,13 @@ async function buildTimeline(db: Awaited<typeof import("@/integrations/supabase/
   }
   const tokensByDay = [...tokDay].map(([day, names]) => ({ day, n: names.length, names: names.slice(0, 5) })).sort((a, b) => a.day.localeCompare(b.day));
 
-  const ts = buckets.map((b) => ({ b: b.block, t: times.get(b.block) })).filter((x): x is { b: number; t: number } => x.t !== undefined);
-  const hoursPerBucket = ts.length >= 2 ? Math.max(1, Math.round(((ts[ts.length - 1]!.t - ts[0]!.t) / 3600) / ((ts[ts.length - 1]!.b - ts[0]!.b) / BLOCK_BUCKET))) : null;
-
-  const value = { transfersByDay, tokensByDay, hoursPerBucket };
-  timeline = { at: Date.now(), complete, value };
+  const value = { transfersByDay, tokensByDay };
+  // Without the chain head the newest days cannot be placed, so try again soon.
+  timeline = { at: Date.now(), complete: complete && !!chainHead, value };
   return value;
 }
 
-async function compute(): Promise<PublicStats> {
+async function compute(): Promise<Core> {
   const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
   const num = (v: unknown) => Number(v ?? 0);
 
@@ -84,7 +84,7 @@ async function compute(): Promise<PublicStats> {
   let totals: PublicStats["totals"];
   let walletsByDay: PublicStats["walletsByDay"] = [];
   let txByDay: PublicStats["txByDay"] = [];
-  let transfersByBlock: PublicStats["transfersByBlock"] = [];
+  let transfersByBlock: Core["transfersByBlock"] = [];
 
   if (agg) {
     const t = agg.totals;
@@ -127,21 +127,33 @@ async function compute(): Promise<PublicStats> {
     db.from("chain_events").select("tx_hash,block_number,from_address,to_address,amount,tokens(symbol)").order("block_number", { ascending: false }).limit(12),
   ]);
 
-  let latestBlock: number | null = null;
-  try { const { rpcCall } = await import("./rpc.server"); latestBlock = await rpcCall<number>("starknet_blockNumber", []); } catch { /* shown as unavailable */ }
-
-  const tl = await buildTimeline(db, transfersByBlock).catch(() => ({ transfersByDay: [], tokensByDay: [], hoursPerBucket: null }));
-
   return {
-    asOf: new Date().toISOString(), network: "Starknet Sepolia", latestBlock, totals, walletsByDay, txByDay, transfersByBlock, blockBucket: BLOCK_BUCKET, exact: !!agg, ...tl,
-    topTokens: (top.data ?? []).map((t) => ({ name: t.name, symbol: t.symbol, address: t.address, holders: num(t.holder_count), transfers: num(t.event_count) })),
-    recent: (recent.data ?? []).map((e) => ({ txHash: e.tx_hash, block: num(e.block_number), from: e.from_address, to: e.to_address, amount: String(e.amount), symbol: (e.tokens as unknown as { symbol: string } | null)?.symbol ?? "" })),
+    transfersByBlock,
+    stats: {
+      asOf: new Date().toISOString(), network: "Starknet Sepolia", totals, walletsByDay, txByDay,
+      topTokens: (top.data ?? []).map((t) => ({ name: t.name, symbol: t.symbol, address: t.address, holders: num(t.holder_count), transfers: num(t.event_count) })),
+      recent: (recent.data ?? []).map((e) => ({ txHash: e.tx_hash, block: num(e.block_number), from: e.from_address, to: e.to_address, amount: String(e.amount), symbol: (e.tokens as unknown as { symbol: string } | null)?.symbol ?? "" })),
+    },
   };
 }
 
-export const getPublicStats = createServerFn({ method: "POST" }).handler(async () => {
+async function core(): Promise<Core> {
   if (cache && Date.now() - cache.at < 20_000) return cache.value;
   const value = await compute();
   cache = { at: Date.now(), value };
   return value;
+}
+
+export const getPublicStats = createServerFn({ method: "POST" }).handler(async () => (await core()).stats);
+
+export const getPublicTimeline = createServerFn({ method: "POST" }).handler(async (): Promise<PublicTimeline> => {
+  const [{ transfersByBlock }, { supabaseAdmin: db }, { headBlock }] = await Promise.all([
+    core(), import("@/integrations/supabase/client.server"), import("./chain-time.server"),
+  ]);
+  if (!head || Date.now() - head.at > 20_000) {
+    const fresh = await headBlock();
+    if (fresh) head = { at: Date.now(), value: fresh };
+  }
+  const series = await buildTimeline(db, transfersByBlock, head?.value ?? null);
+  return { latestBlock: head?.value.block ?? null, ...series };
 });

@@ -2,28 +2,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
-import { AppHeader } from "@/components/AppHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PublicDashboard } from "@/components/PublicDashboard";
 import { Resolve } from "@/components/ResolveTx";
 import { IssuesPanel, useIssues } from "@/components/AdminIssues";
 import { WalletLookup } from "@/components/AdminWalletLookup";
 import { fromBaseUnits, publicTransactionStatus } from "@/lib/wallet/chain-rules";
 import { adminEstimateWalletDates, adminImport, adminKeyStatus, adminLinkImportedWallet, adminMarkTest, adminNewWallets, adminResyncToken, adminRotateKeys, adminTokenHistory, chainDashboard } from "@/lib/wallet/chain-admin.functions";
-
-/** The home page: public, aggregate numbers only. The admin console lives on the Admin page. */
-export function DashboardPage() {
-  return (
-    <div className="min-h-screen">
-      <AppHeader />
-      <PublicDashboard />
-    </div>
-  );
-}
 
 const short = (a?: string | null) => (a ? `${a.slice(0, 8)}…${a.slice(-6)}` : "pending");
 const voyager = (kind: "tx" | "contract", v: string) => `https://sepolia.voyager.online/${kind}/${v}`;

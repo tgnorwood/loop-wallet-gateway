@@ -1,23 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowLeftRight, Boxes, Coins, Fuel, Image as ImageIcon, KeyRound, Rocket, ShieldCheck, Users, Wallet, Zap } from "lucide-react";
-import { getPublicStats, type PublicStats } from "@/lib/wallet/public-stats.functions";
+import { getPublicStats, getPublicTimeline, type PublicStats, type PublicTimeline } from "@/lib/wallet/public-stats.functions";
 import { fromBaseUnits } from "@/lib/wallet/chain-rules";
+import { Skeleton } from "@/components/ui/skeleton";
+import { COLORS, label, nf } from "./dashboard-format";
 
-const nf = new Intl.NumberFormat("en-US");
-const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const charts = () => import("./DashboardCharts");
+const GrowthChart = lazy(() => charts().then((m) => ({ default: m.GrowthChart })));
+const MixChart = lazy(() => charts().then((m) => ({ default: m.MixChart })));
+const TransfersChart = lazy(() => charts().then((m) => ({ default: m.TransfersChart })));
+const TokensChart = lazy(() => charts().then((m) => ({ default: m.TokensChart })));
+const ActionsChart = lazy(() => charts().then((m) => ({ default: m.ActionsChart })));
+
 const short = (a: string) => (a.length > 16 ? `${a.slice(0, 8)}…${a.slice(-6)}` : a);
 const voyager = (kind: "tx" | "contract", v: string) => `https://sepolia.voyager.online/${kind}/${v}`;
-// Own palette (vivid on the dark background; the app theme's chart tokens are tuned for light mode).
-const COLORS = ["oklch(0.7 0.19 285)", "oklch(0.78 0.13 200)", "oklch(0.76 0.17 160)", "oklch(0.83 0.16 82)", "oklch(0.72 0.2 350)"];
 const [C1, C2] = COLORS as [string, string, ...string[]];
-const TYPE_LABEL: Record<string, string> = {
-  "token.create": "Token created", "token.mint": "Tokens minted", "token.distribute": "Tokens distributed", transfer: "Transfers", return: "Returns", swap: "Swaps",
-  "collection.create": "Collection created", "nft.mint": "NFT minted", "nft.transfer": "NFT transfers", "nft.update": "NFT updates",
-};
-const label = (t: string) => TYPE_LABEL[t] ?? t.replace(/[._]/g, " ");
 
 function useCountUp(target: number, ms = 1100) {
   const [v, setV] = useState(0);
@@ -31,8 +30,9 @@ function useCountUp(target: number, ms = 1100) {
     const tick = (now: number) => {
       const p = Math.min(1, (now - start) / ms);
       const eased = 1 - Math.pow(1 - p, 3);
-      setV(Math.round(a + (target - a) * eased));
-      if (p < 1) raf = requestAnimationFrame(tick); else from.current = target;
+      from.current = Math.round(a + (target - a) * eased); // so a newer number carries on from here, not from the start
+      setV(from.current);
+      if (p < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
@@ -45,9 +45,6 @@ function Counter({ value, className }: { value: number; className?: string }) {
   return <span className={className}>{nf.format(v)}</span>;
 }
 
-const tooltipStyle = { background: "var(--card)", border: "1px solid var(--border)", borderRadius: 10, fontSize: 12, color: "var(--foreground)" } as const;
-const axis = { stroke: "var(--muted-foreground)", fontSize: 11, tickLine: false, axisLine: false } as const;
-
 function Card({ title, subtitle, children, className = "" }: { title: string; subtitle?: string; children: React.ReactNode; className?: string }) {
   return (
     <section className={`rounded-2xl border bg-card/60 p-5 shadow-sm backdrop-blur ${className}`}>
@@ -58,56 +55,92 @@ function Card({ title, subtitle, children, className = "" }: { title: string; su
   );
 }
 
-const Empty = ({ children }: { children: React.ReactNode }) => (
-  <div className="grid h-56 place-items-center rounded-xl border border-dashed text-sm text-muted-foreground">{children}</div>
+const Empty = ({ children, tall = "h-56" }: { children: React.ReactNode; tall?: string }) => (
+  <div className={`grid ${tall} place-items-center rounded-xl border border-dashed text-sm text-muted-foreground`}>{children}</div>
 );
 
-function Kpi({ icon: Icon, label: l, value, hint, tone }: { icon: typeof Wallet; label: string; value: number; hint?: string; tone: number }) {
+/** A chart's space: a placeholder until its numbers (`rows`) and the charting code have both arrived. */
+function Plot<T>({ rows, min = 1, empty, tall = "h-64", children }: { rows: T[] | undefined; min?: number; empty: string; tall?: string; children: (rows: T[]) => React.ReactNode }) {
+  const waiting = <Skeleton className={`${tall} w-full rounded-xl`} />;
+  if (!rows) return waiting;
+  if (rows.length < min) return <Empty tall={tall}>{empty}</Empty>;
+  return <div className={tall}><Suspense fallback={waiting}>{children(rows)}</Suspense></div>;
+}
+
+const Rows = ({ n }: { n: number }) => <div className="space-y-3">{Array.from({ length: n }, (_, i) => <Skeleton key={i} className="h-9 w-full" />)}</div>;
+
+function Kpi({ icon: Icon, label: l, value, hint, tone }: { icon: typeof Wallet; label: string; value: number | undefined; hint?: string; tone: number }) {
   return (
     <div className="group relative overflow-hidden rounded-2xl border bg-card/60 p-4 backdrop-blur transition-colors hover:bg-card">
       <div className="absolute -right-6 -top-6 h-20 w-20 rounded-full opacity-20 blur-2xl transition-opacity group-hover:opacity-40" style={{ background: COLORS[tone % COLORS.length] }} />
       <div className="flex items-center gap-2 text-xs text-muted-foreground"><Icon className="h-4 w-4" style={{ color: COLORS[tone % COLORS.length] }} />{l}</div>
-      <p className="mt-2 text-3xl font-semibold tracking-tight"><Counter value={value} /></p>
+      <div className="mt-2 text-3xl font-semibold tracking-tight">{value === undefined ? <Skeleton className="h-9 w-20" /> : <Counter value={value} />}</div>
       {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
 
-export function PublicDashboard() {
-  const fetchStats = useServerFn(getPublicStats);
-  const { data, error, isLoading, refetch } = useQuery({ queryKey: ["public-stats"], queryFn: () => fetchStats(), refetchInterval: 30_000, staleTime: 15_000 });
-
-  if (isLoading) return <Loading />;
-  if (error || !data) {
-    return (
-      <main className="mx-auto max-w-6xl px-4 py-16 text-center">
-        <p className="text-muted-foreground">The live numbers could not be loaded.</p>
-        <button className="mt-3 rounded-md border px-3 py-1.5 text-sm hover:bg-secondary" onClick={() => void refetch()}>Try again</button>
-      </main>
-    );
-  }
-  return <Loaded s={data} />;
-}
-
-function Loading() {
+function Headline({ value, children }: { value: number | undefined; children: React.ReactNode }) {
   return (
-    <main className="mx-auto max-w-6xl space-y-6 px-4 py-10">
-      <div className="h-44 animate-pulse rounded-3xl bg-card/60" />
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{Array.from({ length: 8 }, (_, i) => <div key={i} className="h-28 animate-pulse rounded-2xl bg-card/60" />)}</div>
-      <div className="grid gap-4 lg:grid-cols-2">{Array.from({ length: 2 }, (_, i) => <div key={i} className="h-72 animate-pulse rounded-2xl bg-card/60" />)}</div>
-    </main>
+    <div>
+      {value === undefined ? <Skeleton className="h-10 w-32 sm:h-12" /> : <Counter value={value} className="block text-4xl font-bold tracking-tight sm:text-5xl" />}
+      <p className="mt-1 text-sm text-muted-foreground">{children}</p>
+    </div>
   );
 }
 
-function Loaded({ s }: { s: PublicStats }) {
-  const t = s.totals;
+// The last numbers seen are kept in the browser, so a return visit shows them at once while fresh ones load.
+const SAVED_KEY = "lw:dashboard:v1";
+type Saved = { stats?: PublicStats; timeline?: PublicTimeline };
+
+function readSaved(): Saved {
+  try {
+    const v = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "null") as Saved | null;
+    return v?.stats?.totals && Date.now() - Date.parse(v.stats.asOf) < 7 * 864e5 ? v : {};
+  } catch { return {}; }
+}
+
+export function PublicDashboard() {
+  const fetchStats = useServerFn(getPublicStats);
+  const fetchTimeline = useServerFn(getPublicTimeline);
+  const stats = useQuery({ queryKey: ["public-stats"], queryFn: () => fetchStats(), refetchInterval: 30_000, staleTime: 15_000 });
+  // Asked for at the same time, but nothing else waits for it.
+  const timeline = useQuery({ queryKey: ["public-timeline"], queryFn: () => fetchTimeline(), refetchInterval: 30_000, staleTime: 15_000 });
+  const [saved, setSaved] = useState<Saved>({});
+
+  useEffect(() => { setSaved(readSaved()); void charts(); }, []);
+  useEffect(() => {
+    if (!stats.data) return;
+    try { localStorage.setItem(SAVED_KEY, JSON.stringify({ stats: stats.data, timeline: timeline.data ?? readSaved().timeline })); }
+    catch { /* storage unavailable: nothing to remember */ }
+  }, [stats.data, timeline.data]);
+
+  const s = stats.data ?? saved.stats;
+  const tl = timeline.data ?? saved.timeline;
+
+  if (stats.error && !s) {
+    return (
+      <main className="mx-auto max-w-6xl px-4 py-16 text-center">
+        <p className="text-muted-foreground">The live numbers could not be loaded.</p>
+        <button className="mt-3 rounded-md border px-3 py-1.5 text-sm hover:bg-secondary" onClick={() => void stats.refetch()}>Try again</button>
+      </main>
+    );
+  }
+  return <Page s={s} tl={tl} fresh={!!stats.data} datesFailed={!!timeline.error && !tl} />;
+}
+
+function Page({ s, tl, fresh, datesFailed }: { s: PublicStats | undefined; tl: PublicTimeline | undefined; fresh: boolean; datesFailed: boolean }) {
+  const t = s?.totals;
+  const network = s?.network ?? "Starknet Sepolia";
 
   const growth = useMemo(() => {
+    if (!s) return undefined;
     let run = 0;
     return s.walletsByDay.map((d) => ({ day: d.day, new: d.n, total: (run += d.n) }));
-  }, [s.walletsByDay]);
+  }, [s]);
 
   const { txRows, txTypes, mix } = useMemo(() => {
+    if (!s) return { txRows: undefined, txTypes: [] as string[], mix: undefined };
     const days = [...new Set(s.txByDay.map((x) => x.day))].sort();
     const types = [...new Set(s.txByDay.map((x) => x.type))];
     const rows = days.map((day) => {
@@ -117,13 +150,15 @@ function Loaded({ s }: { s: PublicStats }) {
     });
     const m = types.map((ty) => ({ name: label(ty), value: s.txByDay.filter((x) => x.type === ty).reduce((a, x) => a + x.n, 0) })).sort((a, b) => b.value - a.value);
     return { txRows: rows, txTypes: types, mix: m };
-  }, [s.txByDay]);
+  }, [s]);
 
   const tokenGrowth = useMemo(() => {
+    if (!tl) return undefined;
     let run = 0;
-    return s.tokensByDay.map((d) => ({ day: d.day, names: d.names, total: (run += d.n) }));
-  }, [s.tokensByDay]);
-  const maxTok = Math.max(1, ...s.topTokens.map((x) => x.transfers));
+    return tl.tokensByDay.map((d) => ({ day: d.day, names: d.names, total: (run += d.n) }));
+  }, [tl]);
+  const maxTok = Math.max(1, ...(s?.topTokens.map((x) => x.transfers) ?? []));
+  const noDates = "Dates could not be read from Starknet. Trying again shortly.";
 
   return (
     <main className="mx-auto max-w-6xl space-y-6 px-4 py-8">
@@ -132,120 +167,57 @@ function Loaded({ s }: { s: PublicStats }) {
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 rounded-full border bg-background/50 px-3 py-1 backdrop-blur">
             <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" /><span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" /></span>
-            Live on {s.network}
+            Live on {network}
           </span>
-          {s.latestBlock != null && <span className="rounded-full border bg-background/50 px-3 py-1 font-mono backdrop-blur">block {nf.format(s.latestBlock)}</span>}
+          {tl?.latestBlock != null && <span className="rounded-full border bg-background/50 px-3 py-1 font-mono backdrop-blur">block {nf.format(tl.latestBlock)}</span>}
         </div>
         <h1 className="mt-5 max-w-3xl text-3xl font-bold leading-tight tracking-tight sm:text-5xl">One wallet for every Loop app, running on Starknet.</h1>
         <div className="mt-8 grid gap-6 sm:grid-cols-3">
-          <div><Counter value={t.wallets} className="text-4xl font-bold tracking-tight sm:text-5xl" /><p className="mt-1 text-sm text-muted-foreground">wallets created</p></div>
-          <div><Counter value={t.transfers} className="text-4xl font-bold tracking-tight sm:text-5xl" /><p className="mt-1 text-sm text-muted-foreground">token transfers on Starknet</p></div>
-          <div><Counter value={t.sponsoredTx} className="text-4xl font-bold tracking-tight sm:text-5xl" /><p className="mt-1 text-sm text-muted-foreground">gas-free transactions sponsored</p></div>
+          <Headline value={t?.wallets}>wallets created</Headline>
+          <Headline value={t?.transfers}>token transfers on Starknet</Headline>
+          <Headline value={t?.sponsoredTx}>gas-free transactions sponsored</Headline>
         </div>
       </section>
 
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi icon={Wallet} label="Wallets" value={t.wallets} tone={0} hint="Custodial Starknet accounts" />
-        <Kpi icon={Rocket} label="Accounts deployed" value={t.accountsDeployed} tone={1} hint="Deployed on first use" />
-        <Kpi icon={ArrowLeftRight} label="Token transfers" value={t.transfers} tone={2} hint="Indexed from chain events" />
-        <Kpi icon={Zap} label="Sponsored transactions" value={t.sponsoredTx} tone={3} hint="Users never hold gas" />
-        <Kpi icon={Coins} label="Tokens" value={t.tokens} tone={0} hint="ERC-20 from our factory" />
-        <Kpi icon={Boxes} label="NFT collections" value={t.collections} tone={1} hint="ERC-721 with royalties" />
-        <Kpi icon={ImageIcon} label="NFTs minted" value={t.nfts} tone={2} hint="Metadata stored on-chain" />
-        <Kpi icon={Users} label="Token holders" value={t.holders} tone={3} hint="Addresses holding tokens" />
+        <Kpi icon={Wallet} label="Wallets" value={t?.wallets} tone={0} hint="Custodial Starknet accounts" />
+        <Kpi icon={Rocket} label="Accounts deployed" value={t?.accountsDeployed} tone={1} hint="Deployed on first use" />
+        <Kpi icon={ArrowLeftRight} label="Token transfers" value={t?.transfers} tone={2} hint="Indexed from chain events" />
+        <Kpi icon={Zap} label="Sponsored transactions" value={t?.sponsoredTx} tone={3} hint="Users never hold gas" />
+        <Kpi icon={Coins} label="Tokens" value={t?.tokens} tone={0} hint="ERC-20 from our factory" />
+        <Kpi icon={Boxes} label="NFT collections" value={t?.collections} tone={1} hint="ERC-721 with royalties" />
+        <Kpi icon={ImageIcon} label="NFTs minted" value={t?.nfts} tone={2} hint="Metadata stored on-chain" />
+        <Kpi icon={Users} label="Token holders" value={t?.holders} tone={3} hint="Addresses holding tokens" />
       </div>
 
       {/* Charts */}
       <div className="grid gap-4 lg:grid-cols-5">
         <Card className="lg:col-span-3" title="Wallet growth" subtitle="Wallets created through Loop">
-          {growth.length < 2 ? <Empty>Growth appears once wallets span more than a day.</Empty> : (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={growth} margin={{ left: -10, right: 8, top: 8 }}>
-                  <defs><linearGradient id="gw" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C1} stopOpacity={0.55} /><stop offset="100%" stopColor={C1} stopOpacity={0} /></linearGradient></defs>
-                  <CartesianGrid stroke="var(--border)" vertical={false} />
-                  <XAxis dataKey="day" {...axis} tickFormatter={(d: string) => d.slice(5)} minTickGap={24} />
-                  <YAxis {...axis} tickFormatter={(v: number) => compact.format(v)} />
-                  <Tooltip contentStyle={tooltipStyle} formatter={(v: number, n: string) => [nf.format(v), n === "total" ? "Wallets created through Loop" : "New that day"]} labelFormatter={(d: string) => d} />
-                  <Area type="monotone" dataKey="total" stroke={C1} strokeWidth={2.5} fill="url(#gw)" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+          <Plot rows={growth} min={2} empty="Growth appears once wallets span more than a day.">{(d) => <GrowthChart data={d} />}</Plot>
         </Card>
 
         <Card className="lg:col-span-2" title="What people do" subtitle="Confirmed on-chain actions by type">
-          {mix.length === 0 ? <Empty>Activity will appear here.</Empty> : (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie data={mix} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="85%" paddingAngle={2} stroke="var(--card)">
-                    {mix.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-                  </Pie>
-                  <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => nf.format(v)} />
-                  <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+          <Plot rows={mix} empty="Activity will appear here.">{(d) => <MixChart data={d} />}</Plot>
         </Card>
 
         <Card className="lg:col-span-3" title="Token transfers on Starknet" subtitle="Per day, from the first token we deployed (dates from Starknet block times)">
-          {s.transfersByDay.length === 0 ? <Empty>Transfer history is still being indexed.</Empty> : (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={s.transfersByDay} margin={{ left: -10, right: 8, top: 8 }}>
-                  <defs><linearGradient id="gt" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C2} stopOpacity={0.5} /><stop offset="100%" stopColor={C2} stopOpacity={0} /></linearGradient></defs>
-                  <CartesianGrid stroke="var(--border)" vertical={false} />
-                  <XAxis dataKey="day" {...axis} tickFormatter={(d: string) => d.slice(5)} minTickGap={24} />
-                  <YAxis {...axis} tickFormatter={(v: number) => compact.format(v)} />
-                  <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => [nf.format(v), "Transfers"]} labelFormatter={(d: string) => d} />
-                  <Area type="monotone" dataKey="n" stroke={C2} strokeWidth={2.5} fill="url(#gt)" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+          {datesFailed ? <Empty tall="h-64">{noDates}</Empty> : <Plot rows={tl?.transfersByDay} empty="Transfer history is still being indexed.">{(d) => <TransfersChart data={d} />}</Plot>}
         </Card>
 
         <Card className="lg:col-span-2" title="Tokens deployed" subtitle="Cumulative, by the day each went on-chain">
-          {tokenGrowth.length === 0 ? <Empty>No tokens yet.</Empty> : (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={tokenGrowth} margin={{ left: -10, right: 8, top: 8 }}>
-                  <defs><linearGradient id="gk" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={COLORS[2]} stopOpacity={0.5} /><stop offset="100%" stopColor={COLORS[2]} stopOpacity={0} /></linearGradient></defs>
-                  <CartesianGrid stroke="var(--border)" vertical={false} />
-                  <XAxis dataKey="day" {...axis} tickFormatter={(d: string) => d.slice(5)} minTickGap={24} />
-                  <YAxis {...axis} allowDecimals={false} />
-                  <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => [nf.format(v), "Tokens"]} labelFormatter={(d: string, p) => { const names = (p?.[0]?.payload as { names?: string[] } | undefined)?.names; return names?.length ? `${d} · new: ${names.join(", ")}` : d; }} />
-                  <Area type="stepAfter" dataKey="total" stroke={COLORS[2]} strokeWidth={2.5} fill="url(#gk)" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+          {datesFailed ? <Empty tall="h-64">{noDates}</Empty> : <Plot rows={tokenGrowth} empty="No tokens yet.">{(d) => <TokensChart data={d} />}</Plot>}
         </Card>
 
         <Card className="lg:col-span-5" title="Actions through the wallet API" subtitle="Confirmed transactions per day, last 60 days">
-          {txRows.length === 0 ? <Empty>No confirmed transactions in this period yet.</Empty> : (
-            <div className="h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={txRows} margin={{ left: -10, right: 8, top: 8 }}>
-                  <CartesianGrid stroke="var(--border)" vertical={false} />
-                  <XAxis dataKey="day" {...axis} tickFormatter={(d: string) => d.slice(5)} minTickGap={16} />
-                  <YAxis {...axis} allowDecimals={false} />
-                  <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "var(--secondary)", opacity: 0.4 }} />
-                  {txTypes.map((ty, i) => <Bar key={ty} dataKey={ty} name={label(ty)} stackId="a" fill={COLORS[i % COLORS.length]} radius={i === txTypes.length - 1 ? [4, 4, 0, 0] : 0} />)}
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+          <Plot rows={txRows} tall="h-56" empty="No confirmed transactions in this period yet.">{(d) => <ActionsChart data={d} types={txTypes} />}</Plot>
         </Card>
       </div>
 
       {/* Tokens + live feed */}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Most active tokens" subtitle="By number of transfers">
-          {s.topTokens.length === 0 ? <Empty>No tokens yet.</Empty> : (
+          {!s ? <Rows n={6} /> : s.topTokens.length === 0 ? <Empty>No tokens yet.</Empty> : (
             <ul className="space-y-3">
               {s.topTokens.map((tk) => (
                 <li key={tk.address ?? tk.name}>
@@ -261,7 +233,7 @@ function Loaded({ s }: { s: PublicStats }) {
         </Card>
 
         <Card title="Latest on-chain activity" subtitle="Newest token transfers, straight from Starknet">
-          {s.recent.length === 0 ? <Empty>Waiting for activity.</Empty> : (
+          {!s ? <Rows n={6} /> : s.recent.length === 0 ? <Empty>Waiting for activity.</Empty> : (
             <ul className="divide-y text-sm">
               {s.recent.map((e, i) => (
                 <li key={`${e.txHash}-${i}`} className="flex items-center justify-between gap-3 py-2">
@@ -297,7 +269,8 @@ function Loaded({ s }: { s: PublicStats }) {
       </section>
 
       <p className="pb-6 text-center text-xs text-muted-foreground">
-        Aggregate figures only, from Loop's apps and {s.network}. Updated {new Date(s.asOf).toLocaleTimeString()} and refreshed every 30 seconds.
+        Aggregate figures only, from Loop's apps and {network}.{" "}
+        {!s ? "Loading the latest numbers…" : fresh ? `Updated ${new Date(s.asOf).toLocaleTimeString()} and refreshed every 30 seconds.` : `Showing the numbers from ${new Date(s.asOf).toLocaleString()} while the latest load…`}
       </p>
     </main>
   );

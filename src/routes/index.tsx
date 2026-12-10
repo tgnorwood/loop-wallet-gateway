@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { DashboardPage } from "@/components/DashboardPage";
+import { AppHeader } from "@/components/AppHeader";
+import { PublicDashboard } from "@/components/PublicDashboard";
 import { useAuth } from "@/hooks/use-auth";
 import { loopPreviewMeta } from "@/lib/branding";
 
@@ -30,5 +31,11 @@ function Home() {
       }
     } catch { /* storage unavailable: stay here */ }
   }, [user]);
-  return <DashboardPage />;
+  // The home page: public, aggregate numbers only. The admin console lives on the Admin page.
+  return (
+    <div className="min-h-screen">
+      <AppHeader />
+      <PublicDashboard />
+    </div>
+  );
 }
