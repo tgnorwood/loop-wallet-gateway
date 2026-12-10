@@ -5,7 +5,7 @@ import { ArrowLeftRight, Boxes, Coins, Fuel, Image as ImageIcon, KeyRound, Rocke
 import { getPublicStats, getPublicTimeline, type PublicStats, type PublicTimeline } from "@/lib/wallet/public-stats.functions";
 import { fromBaseUnits } from "@/lib/wallet/chain-rules";
 import { Skeleton } from "@/components/ui/skeleton";
-import { COLORS, label, nf } from "./dashboard-format";
+import { COLORS, groupActions, nf } from "./dashboard-format";
 
 const charts = () => import("./DashboardCharts");
 const GrowthChart = lazy(() => charts().then((m) => ({ default: m.GrowthChart })));
@@ -139,18 +139,7 @@ function Page({ s, tl, fresh, datesFailed }: { s: PublicStats | undefined; tl: P
     return s.walletsByDay.map((d) => ({ day: d.day, new: d.n, total: (run += d.n) }));
   }, [s]);
 
-  const { txRows, txTypes, mix } = useMemo(() => {
-    if (!s) return { txRows: undefined, txTypes: [] as string[], mix: undefined };
-    const days = [...new Set(s.txByDay.map((x) => x.day))].sort();
-    const types = [...new Set(s.txByDay.map((x) => x.type))];
-    const rows = days.map((day) => {
-      const row: Record<string, string | number> = { day };
-      for (const ty of types) row[ty] = s.txByDay.find((x) => x.day === day && x.type === ty)?.n ?? 0;
-      return row;
-    });
-    const m = types.map((ty) => ({ name: label(ty), value: s.txByDay.filter((x) => x.type === ty).reduce((a, x) => a + x.n, 0) })).sort((a, b) => b.value - a.value);
-    return { txRows: rows, txTypes: types, mix: m };
-  }, [s]);
+  const actions = useMemo(() => (s ? groupActions(s.txByDay) : undefined), [s]);
 
   const tokenGrowth = useMemo(() => {
     if (!tl) return undefined;
@@ -198,7 +187,7 @@ function Page({ s, tl, fresh, datesFailed }: { s: PublicStats | undefined; tl: P
         </Card>
 
         <Card className="lg:col-span-2" title="What people do" subtitle="Confirmed on-chain actions by type">
-          <Plot rows={mix} empty="Activity will appear here.">{(d) => <MixChart data={d} />}</Plot>
+          <Plot rows={actions?.mix} empty="Activity will appear here.">{(d) => <MixChart data={d} />}</Plot>
         </Card>
 
         <Card className="lg:col-span-3" title="Token transfers on Starknet" subtitle="Per day, from the first token we deployed (dates from Starknet block times)">
@@ -209,8 +198,8 @@ function Page({ s, tl, fresh, datesFailed }: { s: PublicStats | undefined; tl: P
           {datesFailed ? <Empty tall="h-64">{noDates}</Empty> : <Plot rows={tokenGrowth} empty="No tokens yet.">{(d) => <TokensChart data={d} />}</Plot>}
         </Card>
 
-        <Card className="lg:col-span-5" title="Actions through the wallet API" subtitle="Confirmed transactions per day, last 60 days">
-          <Plot rows={txRows} tall="h-56" empty="No confirmed transactions in this period yet.">{(d) => <ActionsChart data={d} types={txTypes} />}</Plot>
+        <Card className="lg:col-span-5" title="Actions through the wallet API" subtitle="Confirmed transactions per day (UTC), last 60 days">
+          <Plot rows={actions?.rows} tall="h-64" empty="No confirmed transactions in this period yet.">{(d) => <ActionsChart data={d} series={actions!.series} />}</Plot>
         </Card>
       </div>
 

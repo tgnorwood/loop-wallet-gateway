@@ -1,10 +1,12 @@
 // The dashboard's charts. Kept apart so the charting library loads after the page is already showing.
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { COLORS, compact, label, nf } from "./dashboard-format";
+import { COLORS, compact, nf, type ActionGroup } from "./dashboard-format";
 
 const [C1, C2] = COLORS as [string, string, ...string[]];
 const tooltipStyle = { background: "var(--card)", border: "1px solid var(--border)", borderRadius: 10, fontSize: 12, color: "var(--foreground)" } as const;
 const axis = { stroke: "var(--muted-foreground)", fontSize: 11, tickLine: false, axisLine: false } as const;
+// Legend words stay in the text colour; the dot beside them carries the series colour.
+const legendText = (name: string) => <span style={{ color: "var(--muted-foreground)" }}>{name}</span>;
 
 export function GrowthChart({ data }: { data: { day: string; new: number; total: number }[] }) {
   return (
@@ -21,15 +23,15 @@ export function GrowthChart({ data }: { data: { day: string; new: number; total:
   );
 }
 
-export function MixChart({ data }: { data: { name: string; value: number }[] }) {
+export function MixChart({ data }: { data: { name: string; value: number; color: string }[] }) {
   return (
     <ResponsiveContainer width="100%" height="100%">
       <PieChart>
         <Pie data={data} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="85%" paddingAngle={2} stroke="var(--card)">
-          {data.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+          {data.map((d) => <Cell key={d.name} fill={d.color} />)}
         </Pie>
-        <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => nf.format(v)} />
-        <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} />
+        <Tooltip contentStyle={tooltipStyle} itemStyle={{ color: "var(--foreground)" }} formatter={(v: number) => nf.format(v)} />
+        <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} formatter={legendText} />
       </PieChart>
     </ResponsiveContainer>
   );
@@ -65,15 +67,35 @@ export function TokensChart({ data }: { data: { day: string; names: string[]; to
   );
 }
 
-export function ActionsChart({ data, types }: { data: Record<string, string | number>[]; types: string[] }) {
+/** Only what happened that day, with the total, so it is short enough to be seen in full. */
+function ActionsTip({ active, payload, label: day }: { active?: boolean; payload?: { name?: string; value?: number; color?: string }[]; label?: string }) {
+  const items = (payload ?? []).filter((p) => p.value);
+  if (!active || !items.length) return null;
+  return (
+    <div style={{ ...tooltipStyle, padding: "8px 10px", minWidth: 200 }}>
+      <p className="mb-1 font-medium">{day}</p>
+      {items.map((p) => (
+        <p key={p.name} className="flex items-center gap-2">
+          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: p.color }} />
+          <span className="text-muted-foreground">{p.name}</span>
+          <span className="ml-auto pl-3 tabular-nums">{nf.format(p.value!)}</span>
+        </p>
+      ))}
+      <p className="mt-1 flex border-t pt-1"><span>Total</span><span className="ml-auto tabular-nums">{nf.format(items.reduce((a, p) => a + p.value!, 0))}</span></p>
+    </div>
+  );
+}
+
+export function ActionsChart({ data, series }: { data: Record<string, string | number>[]; series: ActionGroup[] }) {
   return (
     <ResponsiveContainer width="100%" height="100%">
       <BarChart data={data} margin={{ left: -10, right: 8, top: 8 }}>
         <CartesianGrid stroke="var(--border)" vertical={false} />
         <XAxis dataKey="day" {...axis} tickFormatter={(d: string) => d.slice(5)} minTickGap={16} />
         <YAxis {...axis} allowDecimals={false} />
-        <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "var(--secondary)", opacity: 0.4 }} />
-        {types.map((ty, i) => <Bar key={ty} dataKey={ty} name={label(ty)} stackId="a" fill={COLORS[i % COLORS.length]} radius={i === types.length - 1 ? [4, 4, 0, 0] : 0} />)}
+        <Tooltip content={<ActionsTip />} cursor={{ fill: "var(--secondary)", opacity: 0.4 }} wrapperStyle={{ zIndex: 20 }} />
+        <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} formatter={legendText} />
+        {series.map((g, i) => <Bar key={g.key} dataKey={g.key} name={g.label} stackId="a" fill={g.color} radius={i === series.length - 1 ? [4, 4, 0, 0] : 0} />)}
       </BarChart>
     </ResponsiveContainer>
   );

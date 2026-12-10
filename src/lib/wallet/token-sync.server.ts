@@ -1,4 +1,4 @@
-// Backfills ERC-20 Transfer history for imported tokens straight from Starknet, then recomputes holders.
+// Backfills ERC-20 Transfer history for live tokens straight from Starknet, then recomputes holders.
 import { hash } from "starknet";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { parseTransferEvents } from "./chain-rules";
@@ -15,6 +15,9 @@ type Tok = { id: string; address: string | null; synced_block: number | null; sy
 /** One page per token per call; resumes from the stored cursor. */
 export async function syncTokens(budgetMs = 15_000) {
   const start = Date.now(); let pages = 0, events = 0;
+  // Every live token's history is recorded, however it was made. Only imported ones were, so tokens made
+  // through the API never showed up in the transfer, holder and activity figures.
+  await db.from("tokens").update({ sync_enabled: true }).eq("sync_enabled", false).eq("is_test", false).not("address", "is", null);
   const { data: toks } = await db.from("tokens").select("id,address,synced_block,sync_target_block,sync_continuation").eq("sync_enabled", true).not("address", "is", null).order("synced_at", { ascending: true, nullsFirst: true }).limit(20);
   if (!toks?.length) return { pages, events };
   const latest = await rpc<number>("starknet_blockNumber", []);
