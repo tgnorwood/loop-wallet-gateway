@@ -18,6 +18,7 @@ import { Route as DocsRouteImport } from './routes/docs'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as WalletRouteImport } from './routes/wallet'
 import { Route as ConnectSignRouteImport } from './routes/connect.sign'
+import { Route as WalletNftsRouteImport } from './routes/wallet_.nfts'
 import { Route as ApiPublicJobsWalletWorkerRouteImport } from './routes/api/public/jobs/wallet-worker'
 import { Route as ApiPublicV1SplatRouteImport } from './routes/api/public/v1/$'
 import { Route as LovableEmailAuthPreviewRouteImport } from './routes/lovable/email/auth/preview'
@@ -74,6 +75,11 @@ const ConnectSignRoute = ConnectSignRouteImport.update({
   id: '/sign',
   path: '/sign',
   getParentRoute: () => ConnectRoute,
+} as any)
+const WalletNftsRoute = WalletNftsRouteImport.update({
+  id: '/wallet_/nfts',
+  path: '/wallet/nfts',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPublicJobsWalletWorkerRoute =
   ApiPublicJobsWalletWorkerRouteImport.update({
@@ -147,6 +153,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/wallet': typeof WalletRoute
   '/connect/sign': typeof ConnectSignRoute
+  '/wallet/nfts': typeof WalletNftsRoute
   '/api/public/jobs/wallet-worker': typeof ApiPublicJobsWalletWorkerRoute
   '/api/public/v1/$': typeof ApiPublicV1SplatRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
@@ -169,6 +176,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/wallet': typeof WalletRoute
   '/connect/sign': typeof ConnectSignRoute
+  '/wallet/nfts': typeof WalletNftsRoute
   '/api/public/jobs/wallet-worker': typeof ApiPublicJobsWalletWorkerRoute
   '/api/public/v1/$': typeof ApiPublicV1SplatRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
@@ -192,6 +200,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/wallet': typeof WalletRoute
   '/connect/sign': typeof ConnectSignRoute
+  '/wallet_/nfts': typeof WalletNftsRoute
   '/api/public/jobs/wallet-worker': typeof ApiPublicJobsWalletWorkerRoute
   '/api/public/v1/$': typeof ApiPublicV1SplatRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
@@ -216,6 +225,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/wallet'
     | '/connect/sign'
+    | '/wallet/nfts'
     | '/api/public/jobs/wallet-worker'
     | '/api/public/v1/$'
     | '/lovable/email/auth/preview'
@@ -238,6 +248,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/wallet'
     | '/connect/sign'
+    | '/wallet/nfts'
     | '/api/public/jobs/wallet-worker'
     | '/api/public/v1/$'
     | '/lovable/email/auth/preview'
@@ -260,6 +271,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/wallet'
     | '/connect/sign'
+    | '/wallet_/nfts'
     | '/api/public/jobs/wallet-worker'
     | '/api/public/v1/$'
     | '/lovable/email/auth/preview'
@@ -282,6 +294,7 @@ export interface RootRouteChildren {
   DocsRoute: typeof DocsRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   WalletRoute: typeof WalletRoute
+  WalletNftsRoute: typeof WalletNftsRoute
   ApiPublicJobsWalletWorkerRoute: typeof ApiPublicJobsWalletWorkerRoute
   ApiPublicV1SplatRoute: typeof ApiPublicV1SplatRoute
   LovableEmailAuthPreviewRoute: typeof LovableEmailAuthPreviewRoute
@@ -359,6 +372,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/connect/sign'
       preLoaderRoute: typeof ConnectSignRouteImport
       parentRoute: typeof ConnectRoute
+    }
+    '/wallet_/nfts': {
+      id: '/wallet_/nfts'
+      path: '/wallet/nfts'
+      fullPath: '/wallet/nfts'
+      preLoaderRoute: typeof WalletNftsRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/public/jobs/wallet-worker': {
       id: '/api/public/jobs/wallet-worker'
@@ -460,6 +480,7 @@ const rootRouteChildren: RootRouteChildren = {
   DocsRoute: DocsRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   WalletRoute: WalletRoute,
+  WalletNftsRoute: WalletNftsRoute,
   ApiPublicJobsWalletWorkerRoute: ApiPublicJobsWalletWorkerRoute,
   ApiPublicV1SplatRoute: ApiPublicV1SplatRoute,
   LovableEmailAuthPreviewRoute: LovableEmailAuthPreviewRoute,

@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState } from "react";
@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Copy, ShieldCheck, ShieldAlert } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { SignInCard } from "@/components/SignInCard";
+import { NftTile } from "@/components/NftTile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fromBaseUnits } from "@/lib/wallet/chain-rules";
@@ -101,10 +102,17 @@ function Dashboard() {
             <Row key={t.symbol + t.address} left={`${t.name} (${t.symbol})`} right={fromBaseUnits(BigInt(t.balance.split(".")[0]!), t.decimals)} />
           ))}
         </Panel>
-        <Panel title="NFTs">
-          {data.nfts.length === 0 ? <Empty>No NFTs yet.</Empty> : data.nfts.map((n) => (
-            <Row key={n.id} left={n.collection} right={`#${n.tokenId}`} />
-          ))}
+        <Panel
+          title="NFTs"
+          action={data.nfts.length > 0 && <Link to="/wallet/nfts" className="text-sm text-muted-foreground hover:text-foreground">View all ({data.nfts.length}) →</Link>}
+        >
+          {data.nfts.length === 0 ? <Empty>No NFTs yet.</Empty> : (
+            <div className="grid grid-cols-2 gap-3 py-2 sm:grid-cols-4">
+              {data.nfts.slice(0, 4).map((n) => (
+                <Link key={n.id} to="/wallet/nfts"><NftTile nft={n} /></Link>
+              ))}
+            </div>
+          )}
         </Panel>
         <Panel title="Points & badges">
           {data.assets.items.length === 0 ? <Empty>Nothing yet. Apps you use can add points and badges here.</Empty> : data.assets.items.map((i, k) => (

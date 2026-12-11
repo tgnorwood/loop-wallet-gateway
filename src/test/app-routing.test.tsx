@@ -14,4 +14,13 @@ describe("App routing", () => {
 
     expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
   });
+
+  it("matches the all-NFTs page on its own, not inside the wallet page", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    const ids = router.matchRoutes("/wallet/nfts").map((m) => m.routeId as string);
+
+    expect(ids.at(-1)).toBe("/wallet_/nfts");
+    expect(ids).not.toContain("/wallet");
+  });
 });
