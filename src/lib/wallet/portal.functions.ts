@@ -3,7 +3,7 @@ import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { callsSchema } from "./calls-schema";
-import { imageFromMedia } from "./nft-media";
+import { editionOf, imageFromMedia } from "./nft-media";
 import { allRows } from "./paging";
 
 function ip() {
@@ -326,7 +326,7 @@ async function ownerHoldings(walletId: string, address: string) {
   const [h, n] = await Promise.all([
     db.from("token_holders").select("balance:balance::text,tokens(name,symbol,decimals,address)").eq("address", address).gt("balance", 0).order("balance", { ascending: false }),
     // Newest first, and all of them: the "all NFTs" page shows this list.
-    allRows((from, to) => db.from("nfts").select("id,token_id,token_uri,media,collections(name,address)").eq("owner_wallet_id", walletId).order("created_at", { ascending: false }).order("id").range(from, to)).catch(() => []),
+    allRows((from, to) => db.from("nfts").select("id,token_id,token_uri,media,attributes,collections(name,address)").eq("owner_wallet_id", walletId).order("created_at", { ascending: false }).order("id").range(from, to)).catch(() => []),
   ]);
   const tokens = (h.data ?? []).map((r) => {
     const t = r.tokens as { name: string; symbol: string; decimals: number; address: string | null } | null;
@@ -334,7 +334,7 @@ async function ownerHoldings(walletId: string, address: string) {
   });
   const nfts = n.map((r) => {
     const c = r.collections as { name: string; address: string | null } | null;
-    return { id: r.id, tokenId: String(r.token_id), collection: c?.name ?? "", address: c?.address ?? null, tokenUri: r.token_uri, image: imageFromMedia(r.media) };
+    return { id: r.id, tokenId: String(r.token_id), collection: c?.name ?? "", address: c?.address ?? null, tokenUri: r.token_uri, image: imageFromMedia(r.media), ...editionOf(r.attributes) };
   });
   return { tokens, nfts };
 }

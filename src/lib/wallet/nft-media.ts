@@ -24,11 +24,26 @@ export function imageFromMedia(media: unknown): string | null {
   return null;
 }
 
-export type NftDetails = { name: string | null; image: string | null; link: string | null };
+/**
+ * The number printed on the owner's copy, and how many there are. It is not the token ID: a PressChain
+ * pressing's master record takes token 1, so copy 1 is token 2.
+ */
+export function editionOf(attributes: unknown): { copy: string | null; of: string | null } {
+  const list = (Array.isArray(attributes) ? attributes : []) as { key?: unknown; trait_type?: unknown; value?: unknown }[];
+  const number = (name: string) => {
+    const found = list.find((a) => String(a?.key ?? a?.trait_type).toLowerCase() === name);
+    const v = String(found?.value ?? "").trim();
+    return /^\d{1,9}$/.test(v) ? v : null;
+  };
+  const copy = number("copy number");
+  return { copy, of: copy ? number("edition size") : null };
+}
+
+export type NftDetails = { name: string | null; image: string | null; link: string | null; copy: string | null; of: string | null };
 
 /** The usual NFT metadata file: name, image and a page about it. */
 export function readMetadata(json: unknown): NftDetails {
   const m = (json && typeof json === "object" ? json : {}) as Record<string, unknown>;
   const link = typeof m["external_url"] === "string" && /^https:\/\//i.test(m["external_url"]) ? m["external_url"] : null;
-  return { name: typeof m["name"] === "string" && m["name"].trim() ? m["name"].slice(0, 200) : null, image: imageUrl(m["image"] ?? m["image_url"]), link };
+  return { name: typeof m["name"] === "string" && m["name"].trim() ? m["name"].slice(0, 200) : null, image: imageUrl(m["image"] ?? m["image_url"]), link, ...editionOf(m["attributes"]) };
 }
